@@ -8,7 +8,7 @@ import FeedbackOverlay from './components/FeedbackOverlay';
 import { DEFAULT_BG_BASE64 } from './assets/defaultBg';
 import { parseAndRenderDiff } from './utils/diffUtils';
 import { useLatestRequest } from './hooks/useLatestRequest';
-import { pickBackgroundImage } from './utils/backgroundImage';
+import { pickBackgroundImage, sniffMime } from './utils/backgroundImage';
 import WelcomeModal from './components/WelcomeModal';  // 欢迎弹窗，感谢 @GuGuIsNotAPigeon
 
 import SemanticSearch from './components/SemanticSearch';
@@ -117,14 +117,20 @@ interface RebaseCommit {
 
 const useRipple = () => {
   const [ripples, setRipples] = useState<{ x: number; y: number; id: number }[]>([]);
-  let counter = 0;
+  const counterRef = useRef(0);
+  const timersRef = useRef<number[]>([]);
+  useEffect(() => () => timersRef.current.forEach(clearTimeout), []);
   const createRipple = (e: React.MouseEvent) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const id = Date.now() + counter++;
+    const id = ++counterRef.current;
     setRipples(prev => [...prev, { x, y, id }]);
-    setTimeout(() => setRipples(prev => prev.filter(r => r.id !== id)), 600);
+    const timer = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter(t => t !== timer);
+      setRipples(prev => prev.filter(r => r.id !== id));
+    }, 600);
+    timersRef.current.push(timer);
   };
   return { ripples, createRipple };
 };
@@ -176,18 +182,21 @@ function App() {
   const [currentFileIndex, setCurrentFileIndex] = useState(0);
   const [viewMode, setViewMode] = useState<'single' | 'list'>('single');
 
+  // 切仓库/切分支时旧请求可能晚到，只认最后一次
+  const isLatestCommits = useLatestRequest();
   // pathOverride：打开文件夹/切仓库时传新路径，避免闭包读到旧 repoPath
   const loadCommitsPage = useCallback(async (pageNum: number, reset: boolean, pathOverride?: string) => {
     const targetPath = pathOverride ?? repoPath;
     if (!targetPath.trim()) return;
     if (!reset && !hasMore) return;
-    pageRef.current = pageNum;
+    const stillLatest = isLatestCommits();
     setLoading(true);
     setError('');
     try {
       const [branchResult] = await Promise.all([
         invoke<Branch[]>('get_branches', { path: targetPath }),
       ]);
+      if (!stillLatest()) return;
       setBranches(branchResult);
       const headBranch = branchResult.find(b => b.is_head);
       if (headBranch) setActiveBranch(headBranch.name);
@@ -197,7 +206,10 @@ function App() {
         page: pageNum,
         pageSize: PAGE_SIZE
       });
+      if (!stillLatest()) return;
       const [pageData, total] = result;
+      // 请求成功才推进页码，失败后重试不会跳页
+      pageRef.current = pageNum;
       if (reset) {
         setCommits(pageData);
       } else {
@@ -205,12 +217,15 @@ function App() {
       }
       setHasMore((pageNum + 1) * PAGE_SIZE < total);
       setTotalCommits(total);
+      return true;
     } catch (e: any) {
+      if (!stillLatest()) return;
       // IPC 错误转成字符串，直接塞 state 会让 React 渲染崩溃
       setError(String(e));
       if (reset) { setCommits([]); }
-    } finally { setLoading(false); }
-  }, [repoPath, hasMore]);
+      return false;
+    } finally { if (stillLatest()) setLoading(false); }
+  }, [repoPath, hasMore, isLatestCommits]);
 
   const loadRepo = useCallback(async (pathOverride?: string) => {
     const targetPath = pathOverride ?? repoPath;
@@ -394,7 +409,9 @@ function App() {
       setSelectedCommit(null);
       setCommitDetail(null);
       setToast(`已切换到 ${branchName}`);
-      await loadCommitsPage(0, true);
+      // loadCommitsPage 自己吞掉错误，靠返回值区分刷新失败
+      const refreshed = await loadCommitsPage(0, true);
+      if (refreshed === false) setToast('提交列表刷新失败');
     } catch (e: any) {
       // 主区域可能滚到了很深的位置，滚回顶部让红色错误条可见
       mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -477,7 +494,14 @@ function App() {
 
   const isLatestDetail = useLatestRequest();
   const handleCommitClick = async (hash: string) => {
-    if (selectedCommit === hash) { setSelectedCommit(null); setCommitDetail(null); return; }
+    if (selectedCommit === hash) {
+      // 作废还在路上的详情请求，免得取消选中后又被填回来
+      isLatestDetail();
+      setSelectedCommit(null);
+      setCommitDetail(null);
+      setDetailLoading(false);
+      return;
+    }
     setSelectedCommit(hash);
     setCurrentFileIndex(0);
     setDetailLoading(true);
@@ -510,18 +534,34 @@ function App() {
     } catch (e: any) { setError(String(e)); } finally { setLoading(false); }
   };
 
+  // blame 和 timeline 共用一个面板位，快速切文件时只认最后一次请求
+  const isLatestFilePanel = useLatestRequest();
   const handleBlame = async (filePath: string) => {
+    const stillLatest = isLatestFilePanel();
     if (activeBlame === filePath) { setActiveBlame(null); setBlameData([]); return; }
     setActiveBlame(filePath);
     setActiveTimeline(null);
-    try { const result = await invoke<BlameLine[]>('get_blame', { path: repoPath, filePath }); setBlameData(result); } catch (e: any) { setError(String(e)); }
+    setBlameData([]);
+    try {
+      const result = await invoke<BlameLine[]>('get_blame', { path: repoPath, filePath });
+      if (stillLatest()) setBlameData(result);
+    } catch (e: any) {
+      if (stillLatest()) { setError(String(e)); setActiveBlame(null); }
+    }
   };
 
   const handleTimeline = async (filePath: string) => {
+    const stillLatest = isLatestFilePanel();
     if (activeTimeline === filePath) { setActiveTimeline(null); setTimelineData([]); return; }
     setActiveTimeline(filePath);
     setActiveBlame(null);
-    try { const result = await invoke<FileTimelineEntry[]>('get_file_timeline', { path: repoPath, filePath }); setTimelineData(result); } catch (e: any) { setError(String(e)); }
+    setTimelineData([]);
+    try {
+      const result = await invoke<FileTimelineEntry[]>('get_file_timeline', { path: repoPath, filePath });
+      if (stillLatest()) setTimelineData(result);
+    } catch (e: any) {
+      if (stillLatest()) { setError(String(e)); setActiveTimeline(null); }
+    }
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
@@ -566,17 +606,15 @@ function App() {
   const handlePickBackgroundDirect = async (): Promise<boolean> => {
     try {
       const b64 = await pickBackgroundImage();
-      setBgBase64(b64);
+      if (!b64) return false;
+      // 先写存储，配额不够时抛错，界面就不会和保存的设置对不上
       localStorage.setItem('bg_base64', b64);
+      setBgBase64(b64);
       setBgStyle('custom');
       localStorage.setItem('bgStyle', 'custom');
       return true;
     } catch (e: any) {
-      // 用户在文件选择器里点取消不算错误，静默返回
-      const msg = String(e);
-      if (!msg.includes('取消')) {
-        setError(msg);
-      }
+      setError(String(e));
       return false;
     }
   };
@@ -597,7 +635,7 @@ function App() {
           pointerEvents: 'none',
         }} />
       ) : (
-        <img src={`data:image/jpeg;base64,${bgBase64}`} alt="background" style={{
+        <img src={`data:${sniffMime(bgBase64)};base64,${bgBase64}`} alt="background" style={{
           position: 'fixed', top: 0, left: 0, width: '100%', height: '100%',
           objectFit: 'cover', objectPosition: bgStyle === 'preset' ? 'right center' : 'center',
           zIndex: -1, pointerEvents: 'none', opacity: bgOpacity
@@ -1027,7 +1065,7 @@ function App() {
                   )}
                 </div>
               ))}
-              <button className="btn btn-blue" style={{ marginTop: 10 }} onClick={async () => { await invoke('stash_save', { path: repoPath, message: null }); loadStashList(); }}>保存当前改动</button>
+              <button className="btn btn-blue" style={{ marginTop: 10 }} onClick={async () => { try { await invoke('stash_save', { path: repoPath, message: null }); setToast('已保存 stash'); } catch (e: any) { setError(String(e)); setToast('stash 保存失败'); } loadStashList(); }}>保存当前改动</button>
             </motion.div>
           )}
 

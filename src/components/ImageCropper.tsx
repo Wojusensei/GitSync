@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
+import { sniffMime } from '../utils/backgroundImage';
 
 const VIEW_W = 520;
 
@@ -14,13 +15,14 @@ export default function ImageCropper({ src, onConfirm, onCancel }: {
   const [ready, setReady] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [natural, setNatural] = useState({ w: 1, h: 1 });
 
   const aspect = window.innerWidth / window.innerHeight;
   const viewW = VIEW_W;
   const viewH = Math.round(VIEW_W / aspect);
 
-  const iw = imgRef.current?.naturalWidth || 1;
-  const ih = imgRef.current?.naturalHeight || 1;
+  const iw = natural.w;
+  const ih = natural.h;
   const scale = Math.max(viewW / iw, viewH / ih) * zoom;
   const dw = iw * scale;
   const dh = ih * scale;
@@ -30,14 +32,17 @@ export default function ImageCropper({ src, onConfirm, onCancel }: {
     y: Math.min(0, Math.max(viewH - dh, y)),
   });
 
-  const center = () => {
-    const s = Math.max(viewW / iw, viewH / ih);
-    setOffset({ x: (viewW - iw * s) / 2, y: (viewH - ih * s) / 2 });
+  const center = (w = iw, h = ih) => {
+    const s = Math.max(viewW / w, viewH / h);
+    setOffset({ x: (viewW - w * s) / 2, y: (viewH - h * s) / 2 });
   };
 
-  const handleLoad = () => {
+  const handleLoad = (e: SyntheticEvent<HTMLImageElement>) => {
+    const w = e.currentTarget.naturalWidth || 1;
+    const h = e.currentTarget.naturalHeight || 1;
+    setNatural({ w, h });
     setReady(true);
-    center();
+    center(w, h);
   };
 
   // 缩放后把画面拉回可视范围，避免露出底色
@@ -99,7 +104,7 @@ export default function ImageCropper({ src, onConfirm, onCancel }: {
         >
           <img
             ref={imgRef}
-            src={`data:image/jpeg;base64,${src}`}
+            src={`data:${sniffMime(src)};base64,${src}`}
             alt="待裁剪背景"
             draggable={false}
             onLoad={handleLoad}
@@ -118,7 +123,7 @@ export default function ImageCropper({ src, onConfirm, onCancel }: {
         <div className="cropper-toolbar">
           <span style={{ fontSize: 12, color: 'var(--text-dim)', flexShrink: 0 }}>缩放</span>
           <input type="range" min="1" max="3" step="0.01" value={zoom} onChange={e => setZoom(Number(e.target.value))} />
-          <button className="btn" type="button" onClick={center} style={{ padding: '4px 12px', fontSize: 12 }}>重置</button>
+          <button className="btn" type="button" onClick={() => center()} style={{ padding: '4px 12px', fontSize: 12 }}>重置</button>
         </div>
         <div className="cropper-toolbar" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
           <button className="btn" type="button" onClick={onCancel}>取消</button>

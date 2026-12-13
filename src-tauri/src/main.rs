@@ -81,7 +81,7 @@ const MAIN_COMMIT_LIMIT: usize = 100;
 const ANALYSIS_COMMIT_LIMIT: usize = 2000;
 const QUERY_COMMIT_LIMIT: usize = 500;
 
-// 本地时区时间，超出 chrono 范围回退「未知时间」
+// 本地时区时间，超出 chrono 范围回退“未知时间”
 fn format_local_time(seconds: i64) -> String {
     chrono::Local
         .timestamp_opt(seconds, 0)
@@ -101,10 +101,20 @@ fn commit_to_json(oid: Oid, commit: &git2::Commit<'_>) -> Commit {
     }
 }
 
+// 新建仓库还没有提交时 HEAD 指向未出生的分支，按空历史处理而不是报错
+fn push_head_lenient(repo: &Repository, revwalk: &mut git2::Revwalk) -> Result<(), String> {
+    match repo.head() {
+        Ok(_) => revwalk.push_head().map_err(|e| format!("无法推送 HEAD: {}", e)),
+        // push_head 对未出生分支只给通用错误码，分不出来，只能看 head()
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Ok(()),
+        Err(e) => Err(format!("无法读取 HEAD: {}", e)),
+    }
+}
+
 // TIME|TOPOLOGICAL：提交时钟偏斜时仅按时间排序会出现父提交排在子提交之后
 fn sorted_revwalk(repo: &Repository) -> Result<git2::Revwalk<'_>, String> {
     let mut revwalk = repo.revwalk().map_err(|e| format!("无法创建 revwalk: {}", e))?;
-    revwalk.push_head().map_err(|e| format!("无法推送 HEAD: {}", e))?;
+    push_head_lenient(repo, &mut revwalk)?;
     revwalk
         .set_sorting(Sort::TIME | Sort::TOPOLOGICAL)
         .map_err(|e| format!("无法设置排序: {}", e))?;
@@ -362,16 +372,6 @@ fn checkout_branch(path: String, branch_name: String) -> Result<(), String> {
             .map_err(|e| format!("无法解析分支: {}", e))?
     };
 
-    // 先建分支设上游，再更新工作区，最后移动 HEAD；checkout_tree 失败时工作区保持原样
-    if track {
-        let mut local = repo
-            .branch(&target, &commit, false)
-            .map_err(|e| format!("创建本地分支失败: {}", e))?;
-        local
-            .set_upstream(Some(&branch_name))
-            .map_err(|e| format!("设置上游失败: {}", e))?;
-    }
-
     // 预检：工作区改动与目标分支改动重叠时 safe checkout 必然失败，
     // 先列出挡路的文件，避免把 libgit2 的英文错误直接抛给用户
     let mut blocking: Vec<String> = Vec::new();
@@ -423,6 +423,16 @@ fn checkout_branch(path: String, branch_name: String) -> Result<(), String> {
             }
         })?;
 
+    // 工作区更新成功后才建跟踪分支，切换失败不留下多余的本地分支
+    if track {
+        let mut local = repo
+            .branch(&target, &commit, false)
+            .map_err(|e| format!("创建本地分支失败: {}", e))?;
+        local
+            .set_upstream(Some(&branch_name))
+            .map_err(|e| format!("设置上游失败: {}", e))?;
+    }
+
     repo.set_head(&format!("refs/heads/{}", target))
         .map_err(|e| format!("设置 HEAD 失败: {}", e))?;
 
@@ -431,6 +441,12 @@ fn checkout_branch(path: String, branch_name: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn get_commit_detail(path: String, commit_hash: String) -> Result<CommitDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || get_commit_detail_blocking(path, commit_hash))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_commit_detail_blocking(path: String, commit_hash: String) -> Result<CommitDetail, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -543,6 +559,12 @@ struct BlameLine {
 
 #[tauri::command]
 async fn get_blame(path: String, file_path: String) -> Result<Vec<BlameLine>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_blame_blocking(path, file_path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_blame_blocking(path: String, file_path: String) -> Result<Vec<BlameLine>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -609,6 +631,12 @@ struct FileTimelineEntry {
 
 #[tauri::command]
 async fn get_file_timeline(path: String, file_path: String) -> Result<Vec<FileTimelineEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_file_timeline_blocking(path, file_path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_file_timeline_blocking(path: String, file_path: String) -> Result<Vec<FileTimelineEntry>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -700,6 +728,12 @@ struct HealthReport {
 
 #[tauri::command]
 async fn get_health_report(path: String) -> Result<HealthReport, String> {
+    tauri::async_runtime::spawn_blocking(move || get_health_report_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_health_report_blocking(path: String) -> Result<HealthReport, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -782,6 +816,12 @@ struct CalendarDay {
 
 #[tauri::command]
 async fn get_commit_calendar(path: String, days: Option<usize>) -> Result<Vec<CalendarDay>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_commit_calendar_blocking(path, days))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_commit_calendar_blocking(path: String, days: Option<usize>) -> Result<Vec<CalendarDay>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -833,6 +873,12 @@ struct DirectoryKnowledge {
 // 逐提交统计各顶层目录的改动行数归属，近 1000 个提交
 #[tauri::command]
 async fn get_knowledge_report(path: String) -> Result<Vec<DirectoryKnowledge>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_knowledge_report_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_knowledge_report_blocking(path: String) -> Result<Vec<DirectoryKnowledge>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -951,6 +997,12 @@ struct Contributor {
 
 #[tauri::command]
 async fn get_contributors(path: String) -> Result<Vec<Contributor>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_contributors_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_contributors_blocking(path: String) -> Result<Vec<Contributor>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -1024,6 +1076,12 @@ struct HotFile {
 
 #[tauri::command]
 async fn get_hot_files(path: String) -> Result<Vec<HotFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_hot_files_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_hot_files_blocking(path: String) -> Result<Vec<HotFile>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -1229,6 +1287,12 @@ fn get_rebase_commits(path: String, count: usize) -> Result<Vec<RebaseCommit>, S
 
 #[tauri::command]
 async fn execute_rebase(path: String, operations: Vec<RebaseOperation>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || execute_rebase_blocking(path, operations))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn execute_rebase_blocking(path: String, operations: Vec<RebaseOperation>) -> Result<String, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -1297,6 +1361,10 @@ async fn execute_rebase(path: String, operations: Vec<RebaseOperation>) -> Resul
             .ok_or_else(|| format!("提交 {} 不在可 rebase 的范围内", op.hash))?;
         by_hash.insert(op.hash.clone(), found.clone());
     }
+    // 同一提交出现两次时 HashMap 会去重，窗口里就有提交没被覆盖，reset 后会被静默丢掉
+    if by_hash.len() != window.len() {
+        return Err("rebase 列表与提交范围不一致（存在重复或缺失的提交），请重新加载后再试".into());
+    }
 
     let ordered: Vec<&RebaseOperation> = operations.iter().rev().collect();
 
@@ -1352,6 +1420,33 @@ async fn execute_rebase(path: String, operations: Vec<RebaseOperation>) -> Resul
     let final_commit = repo
         .find_commit(current_oid)
         .map_err(|e| format!("找不到最终提交: {}", e))?;
+
+    // hard reset 会覆盖同名的未跟踪文件，先拦下来
+    let final_tree = final_commit
+        .tree()
+        .map_err(|e| format!("无法读取最终提交树: {}", e))?;
+    let mut clobbered: Vec<String> = Vec::new();
+    for entry in statuses.iter() {
+        if entry.status().contains(git2::Status::WT_NEW) {
+            if let Ok(p) = entry.path() {
+                if final_tree.get_path(Path::new(p)).is_ok() {
+                    clobbered.push(p.to_string());
+                }
+            }
+        }
+    }
+    if !clobbered.is_empty() {
+        clobbered.truncate(5);
+        return Err(format!(
+            "rebase 结果会覆盖这些未跟踪文件：{}。请先移走或提交后再试",
+            clobbered.join("、")
+        ));
+    }
+
+    // 留一个 ORIG_HEAD，出问题能找回原提交
+    repo.reference("ORIG_HEAD", head_commit.id(), true, "gitsync rebase")
+        .map_err(|e| format!("写入 ORIG_HEAD 失败: {}", e))?;
+
     repo.reset(&final_commit.as_object(), git2::ResetType::Hard, None)
         .map_err(|e| format!("更新工作区失败: {}", e))?;
 
@@ -1427,6 +1522,12 @@ struct SearchResult {
 
 #[tauri::command]
 async fn semantic_search(path: String, query: String, all_refs: Option<bool>) -> Result<Vec<SearchResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || semantic_search_blocking(path, query, all_refs))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn semantic_search_blocking(path: String, query: String, all_refs: Option<bool>) -> Result<Vec<SearchResult>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -1522,6 +1623,12 @@ struct DiffResult {
 
 #[tauri::command]
 async fn compare_commits(path: String, commit_a: String, commit_b: String) -> Result<DiffResult, String> {
+    tauri::async_runtime::spawn_blocking(move || compare_commits_blocking(path, commit_a, commit_b))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn compare_commits_blocking(path: String, commit_a: String, commit_b: String) -> Result<DiffResult, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -1678,10 +1785,16 @@ struct GraphCommit {
 
 #[tauri::command]
 async fn get_graph_commits(path: String) -> Result<Vec<GraphCommit>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_graph_commits_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_graph_commits_blocking(path: String) -> Result<Vec<GraphCommit>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded)).map_err(|e| format!("无法打开仓库: {}", e))?;
     let mut revwalk = repo.revwalk().map_err(|e| format!("无法创建 revwalk: {}", e))?;
-    revwalk.push_head().map_err(|e| format!("无法推送 HEAD: {}", e))?;
+    push_head_lenient(&repo, &mut revwalk)?;
     revwalk.set_sorting(Sort::TIME | Sort::TOPOLOGICAL).map_err(|e| format!("无法设置排序: {}", e))?;
 
     let mut results = Vec::new();
@@ -1713,6 +1826,12 @@ struct TreeNode {
 
 #[tauri::command]
 async fn get_file_tree(path: String) -> Result<Vec<TreeNode>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_file_tree_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_file_tree_blocking(path: String) -> Result<Vec<TreeNode>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded)).map_err(|e| format!("无法打开仓库: {}", e))?;
     let head = repo.head().map_err(|e| format!("无法获取 HEAD: {}", e))?;
@@ -1744,6 +1863,12 @@ async fn get_file_tree(path: String) -> Result<Vec<TreeNode>, String> {
 
 #[tauri::command]
 async fn filter_commits(path: String, author: Option<String>, date_from: Option<String>, date_to: Option<String>, file_path: Option<String>, all_refs: Option<bool>) -> Result<Vec<Commit>, String> {
+    tauri::async_runtime::spawn_blocking(move || filter_commits_blocking(path, author, date_from, date_to, file_path, all_refs))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn filter_commits_blocking(path: String, author: Option<String>, date_from: Option<String>, date_to: Option<String>, file_path: Option<String>, all_refs: Option<bool>) -> Result<Vec<Commit>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -2086,6 +2211,12 @@ fn parse_hunk_header(header: &str) -> (usize, usize, usize, usize) {
 
 #[tauri::command]
 async fn get_commits_paginated(path: String, page: usize, page_size: usize) -> Result<(Vec<Commit>, usize), String> {
+    tauri::async_runtime::spawn_blocking(move || get_commits_paginated_blocking(path, page, page_size))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_commits_paginated_blocking(path: String, page: usize, page_size: usize) -> Result<(Vec<Commit>, usize), String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -2106,9 +2237,23 @@ async fn get_commits_paginated(path: String, page: usize, page_size: usize) -> R
     Ok((page_data, total))
 }
 
+// worktree 的 .git 是文件，hooks 在主仓库的 commondir 下；core.hooksPath 优先
+fn resolve_hooks_dir(path: &str) -> Result<PathBuf, String> {
+    let expanded = shellexpand::tilde(path).to_string();
+    let repo = Repository::open(Path::new(&expanded))
+        .map_err(|e| format!("无法打开仓库: {}", e))?;
+    if let Ok(custom) = repo.config().and_then(|c| c.get_path("core.hooksPath")) {
+        if custom.is_absolute() {
+            return Ok(custom);
+        }
+        return Ok(repo.workdir().unwrap_or_else(|| repo.path()).join(custom));
+    }
+    Ok(repo.commondir().join("hooks"))
+}
+
 #[tauri::command]
 fn get_hooks(path: String) -> Result<Vec<String>, String> {
-    let hooks_dir = format!("{}/.git/hooks", shellexpand::tilde(&path));
+    let hooks_dir = resolve_hooks_dir(&path)?;
     let mut hooks = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&hooks_dir) {
         for entry in entries.flatten() {
@@ -2123,8 +2268,7 @@ fn get_hooks(path: String) -> Result<Vec<String>, String> {
 
 #[tauri::command]
 fn get_hook_content(path: String, hook_name: String) -> Result<String, String> {
-    let expanded = shellexpand::tilde(&path).to_string();
-    let hooks_dir = Path::new(&expanded).join(".git").join("hooks");
+    let hooks_dir = resolve_hooks_dir(&path)?;
     let relative = safe_relative_path(&hook_name)?;
     let hook_path = resolve_existing_under(&hooks_dir, &relative)?;
     std::fs::read_to_string(&hook_path).map_err(|e| format!("读取失败: {}", e))
@@ -2132,8 +2276,7 @@ fn get_hook_content(path: String, hook_name: String) -> Result<String, String> {
 
 #[tauri::command]
 fn save_hook_content(path: String, hook_name: String, content: String) -> Result<(), String> {
-    let expanded = shellexpand::tilde(&path).to_string();
-    let hooks_dir = Path::new(&expanded).join(".git").join("hooks");
+    let hooks_dir = resolve_hooks_dir(&path)?;
     let relative = safe_relative_path(&hook_name)?;
     let hooks_canonical = hooks_dir
         .canonicalize()
@@ -2330,6 +2473,12 @@ fn resolve_conflict(path: String, file_path: String, resolutions: Vec<String>) -
 
 #[tauri::command]
 async fn export_report_markdown(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || export_report_markdown_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn export_report_markdown_blocking(path: String) -> Result<String, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded)).map_err(|e| format!("无法打开仓库: {}", e))?;
     let health = get_health_report_impl(&repo)?;
@@ -2421,7 +2570,7 @@ struct FileChangeRow {
 // 收集某个仓库的所有提交和文件变更记录
 fn collect_all_data(repo: &Repository) -> Result<(Vec<Commit>, Vec<FileChangeRow>), String> {
     let mut revwalk = repo.revwalk().map_err(|e| format!("无法创建 revwalk: {}", e))?;
-    revwalk.push_head().map_err(|e| format!("无法推送 HEAD: {}", e))?;
+    push_head_lenient(repo, &mut revwalk)?;
     revwalk.set_sorting(Sort::TIME | Sort::TOPOLOGICAL).map_err(|e| format!("无法设置排序: {}", e))?;
 
     let mut commits = Vec::new();
@@ -2601,6 +2750,12 @@ const QUERY_VALUE_LIMIT: i32 = 16 * 1024 * 1024;
 
 #[tauri::command]
 async fn git_query(path: String, sql: String) -> Result<QueryResult, String> {
+    tauri::async_runtime::spawn_blocking(move || git_query_blocking(path, sql))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn git_query_blocking(path: String, sql: String) -> Result<QueryResult, String> {
     git_query_impl(&path, &sql, QUERY_TIMEOUT, QUERY_ROW_LIMIT)
 }
 
@@ -2676,7 +2831,7 @@ fn git_query_impl(
     }))
     .map_err(|e| format!("无法设置查询权限: {}", e))?;
 
-    // progress 回调可中止「不出结果行但一直在算」的查询
+    // progress 回调可中止“不出结果行但一直在算”的查询
     let deadline = std::time::Instant::now() + timeout;
     conn.progress_handler(100_000, Some(move || std::time::Instant::now() > deadline))
         .map_err(|e| format!("无法设置查询超时: {}", e))?;
@@ -2759,12 +2914,18 @@ fn get_file_content(path: String, file_path: String) -> Result<String, String> {
 
 #[tauri::command]
 async fn get_time_machine_snapshot(path: String, timestamp: i64) -> Result<TimeMachineSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || get_time_machine_snapshot_blocking(path, timestamp))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_time_machine_snapshot_blocking(path: String, timestamp: i64) -> Result<TimeMachineSnapshot, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
 
     let mut revwalk = repo.revwalk().map_err(|e| format!("无法创建 revwalk: {}", e))?;
-    revwalk.push_head().map_err(|e| format!("无法推送 HEAD: {}", e))?;
+    push_head_lenient(&repo, &mut revwalk)?;
     revwalk.set_sorting(Sort::TIME | Sort::TOPOLOGICAL).map_err(|e| format!("无法设置排序: {}", e))?;
 
     let mut closest_commit: Option<(Oid, i64)> = None;
@@ -2819,7 +2980,7 @@ async fn get_time_machine_snapshot(path: String, timestamp: i64) -> Result<TimeM
 }
 
 #[tauri::command]
-async fn pick_background_image(app: tauri::AppHandle) -> Result<String, String> {
+async fn pick_background_image(app: tauri::AppHandle) -> Result<Option<String>, String> {
     // blocking_pick_file 会阻塞线程，放到线程池
     let file_path = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
@@ -2834,9 +2995,9 @@ async fn pick_background_image(app: tauri::AppHandle) -> Result<String, String> 
             let p = path.as_path().ok_or("路径无效")?;
             let data = std::fs::read(p).map_err(|e| format!("读取文件失败: {}", e))?;
             use base64::{Engine as _, engine::general_purpose::STANDARD};
-            Ok(STANDARD.encode(&data))
+            Ok(Some(STANDARD.encode(&data)))
         }
-        None => Err("用户取消了选择".into()),
+        None => Ok(None),
     }
 }
 
@@ -3185,7 +3346,7 @@ mod query_tests {
 
     #[test]
     fn changelog_with_unparseable_time_does_not_panic() {
-        // 时间无法解析时回退「未知时间」；git2 会把时间截断成 32 位，
+        // 时间无法解析时回退“未知时间”；git2 会把时间截断成 32 位，
         // 这里直接写原始 commit 对象绕过创建路径
         let dir = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(dir.path()).unwrap();
@@ -3459,7 +3620,7 @@ mod backend_fix_tests {
 
         let detail = tauri::async_runtime::block_on(get_commit_detail(path.clone(), second.clone())).unwrap();
         let deleted = detail.files.iter().find(|f| f.status == "D").expect("应有删除条目");
-        assert_eq!(deleted.path, "b.txt", "删除文件应显示原路径而非「未知文件」");
+        assert_eq!(deleted.path, "b.txt", "删除文件应显示原路径而非“未知文件”");
 
         let files = get_diff_detail(path, second).unwrap();
         let (fp, d) = files.iter().find(|(p, _)| p == "b.txt").expect("应包含 b.txt");
@@ -3526,7 +3687,7 @@ mod backend_fix_tests {
         let c3 = commit(&repo, "touch b", 1_700_000_200, &[("a.txt", "2\n"), ("b.txt", "2\n")]);
         let path = dir.path().to_str().unwrap().to_string();
 
-        // 与 git log -- a.txt 语义一致：创建该文件的提交也算「改过」
+        // 与 git log -- a.txt 语义一致：创建该文件的提交也算“改过”
         let res = tauri::async_runtime::block_on(filter_commits(path, None, None, None, Some("a.txt".into()), None)).unwrap();
         let hashes: std::collections::HashSet<String> = res.iter().map(|c| c.hash.clone()).collect();
         assert_eq!(hashes, [base, c2].into_iter().collect());
@@ -3660,7 +3821,7 @@ mod backend_fix_tests {
     fn knowledge_report_computes_bus_factor() {
         let dir = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(dir.path()).unwrap();
-        // commit() 辅助每次从零建树，后一笔要把前面的文件一起带上，避免整个仓库被「删掉重加」
+        // commit() 辅助每次从零建树，后一笔要把前面的文件一起带上，避免整个仓库被“删掉重加”
         let ten: String = (1..=10).map(|i| format!("l{}\n", i)).collect();
         let five: String = (1..=5).map(|i| format!("d{}\n", i)).collect();
         let base_files: &[(&str, &str)] = &[("src/a.txt", &ten)];
@@ -3886,7 +4047,7 @@ mod reflog_tests {
             .commit(Some("HEAD"), &sig, &sig, "second", &tree, &[&first_commit])
             .unwrap();
 
-        // 建一个分支再删掉，模拟「丢提交」
+        // 建一个分支再删掉，模拟“丢提交”
         {
             let commit = repo.find_commit(second).unwrap();
             repo.branch("lost", &commit, false).unwrap();
@@ -4339,6 +4500,12 @@ fn get_submodules(path: String) -> Result<Vec<SubmoduleInfo>, String> {
 
 #[tauri::command]
 async fn update_submodules(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || update_submodules_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn update_submodules_blocking(path: String) -> Result<(), String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -4428,5 +4595,188 @@ mod repo_extras_tests {
         assert_eq!(wts[0].name, "wt1");
         assert!(wts[0].path.ends_with("wt1"));
         assert!(wts[0].head.is_some(), "worktree 应该有 HEAD");
+    }
+}
+
+#[cfg(test)]
+mod audit_fix_tests {
+    use super::*;
+
+    // 每次列出提交后的完整文件集，没列出的等于删除；被删文件留在磁盘上就成了未跟踪
+    fn commit_files(repo: &Repository, files: &[(&str, &str)], msg: &str, parent: Option<Oid>, update_ref: &str, sig: &git2::Signature<'_>) -> Oid {
+        for (p, c) in files {
+            std::fs::write(repo.workdir().unwrap().join(p), c).unwrap();
+        }
+        let mut index = repo.index().unwrap();
+        index.clear().unwrap();
+        for (p, _) in files {
+            index.add_path(std::path::Path::new(p)).unwrap();
+        }
+        index.write().unwrap();
+        let tree_oid = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_oid).unwrap();
+        let parent_commit = parent.map(|p| repo.find_commit(p).unwrap());
+        let parents: Vec<&git2::Commit> = parent_commit.iter().collect();
+        repo.commit(Some(update_ref), sig, sig, msg, &tree, &parents).unwrap()
+    }
+
+    fn op(hash: &Oid, action: &str) -> RebaseOperation {
+        RebaseOperation { hash: hash.to_string(), action: action.to_string(), new_message: None }
+    }
+
+    fn path_of(dir: &tempfile::TempDir) -> String {
+        dir.path().to_string_lossy().to_string()
+    }
+
+    fn hard_reset_to(repo: &Repository, oid: Oid) {
+        let obj = repo.find_object(oid, None).unwrap();
+        repo.reset(&obj, git2::ResetType::Hard, None).unwrap();
+    }
+
+    // c0 <- c1 <- c2 <- c3，每层多一个文件
+    fn four_commit_repo(dir: &tempfile::TempDir) -> (Repository, [Oid; 4]) {
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("tester", "t@example.com").unwrap();
+        let c0 = commit_files(&repo, &[("base.txt", "base\n")], "zero", None, "refs/heads/main", &sig);
+        repo.set_head("refs/heads/main").unwrap();
+        let c1 = commit_files(&repo, &[("base.txt", "base\n"), ("a.txt", "one\n")], "first", Some(c0), "HEAD", &sig);
+        let c2 = commit_files(&repo, &[("base.txt", "base\n"), ("a.txt", "one\n"), ("b.txt", "two\n")], "second", Some(c1), "HEAD", &sig);
+        let c3 = commit_files(&repo, &[("base.txt", "base\n"), ("a.txt", "one\n"), ("b.txt", "two\n"), ("c.txt", "three\n")], "third", Some(c2), "HEAD", &sig);
+        (repo, [c0, c1, c2, c3])
+    }
+
+    #[test]
+    fn rebase_rejects_duplicate_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, [_, _, c2, c3]) = four_commit_repo(&dir);
+
+        let ops = vec![op(&c3, "pick"), op(&c3, "pick"), op(&c2, "pick")];
+        let err = tauri::async_runtime::block_on(execute_rebase(path_of(&dir), ops)).unwrap_err();
+        assert!(err.contains("不一致"), "{}", err);
+        assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().id(), c3, "HEAD 不该被动");
+    }
+
+    #[test]
+    fn rebase_drops_commit_and_keeps_orig_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, [c0, c1, c2, c3]) = four_commit_repo(&dir);
+
+        let ops = vec![op(&c3, "pick"), op(&c2, "drop"), op(&c1, "pick")];
+        tauri::async_runtime::block_on(execute_rebase(path_of(&dir), ops)).unwrap();
+
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        assert_eq!(head.message().unwrap(), "third");
+        let first = head.parent(0).unwrap();
+        assert_eq!(first.message().unwrap(), "first", "second 应该被丢掉");
+        assert_eq!(first.parent(0).unwrap().id(), c0);
+        assert_eq!(repo.revparse_single("ORIG_HEAD").unwrap().id(), c3, "ORIG_HEAD 应指向 rebase 前的 HEAD");
+        assert!(!dir.path().join("b.txt").exists());
+        assert_eq!(std::fs::read_to_string(dir.path().join("c.txt")).unwrap(), "three\n");
+    }
+
+    #[test]
+    fn rebase_refuses_to_overwrite_untracked_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("tester", "t@example.com").unwrap();
+        let c0 = commit_files(&repo, &[("base.txt", "base\n")], "zero", None, "refs/heads/main", &sig);
+        repo.set_head("refs/heads/main").unwrap();
+        let c1 = commit_files(&repo, &[("base.txt", "base\n"), ("a.txt", "one\n"), ("b.txt", "old\n")], "first", Some(c0), "HEAD", &sig);
+        let c2 = commit_files(&repo, &[("base.txt", "base\n"), ("a.txt", "one\n")], "second", Some(c1), "HEAD", &sig);
+        // b.txt 在 c2 里被删，磁盘上那份现在是未跟踪文件
+        std::fs::write(dir.path().join("b.txt"), "user work\n").unwrap();
+
+        let ops = vec![op(&c2, "drop"), op(&c1, "pick")];
+        let err = tauri::async_runtime::block_on(execute_rebase(path_of(&dir), ops)).unwrap_err();
+        assert!(err.contains("未跟踪"), "{}", err);
+        assert_eq!(std::fs::read_to_string(dir.path().join("b.txt")).unwrap(), "user work\n");
+        assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().id(), c2, "HEAD 不该被动");
+    }
+
+    #[test]
+    fn failed_checkout_to_remote_leaves_no_local_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("tester", "t@example.com").unwrap();
+        repo.remote("origin", "https://example.com/repo.git").unwrap();
+        let c1 = commit_files(&repo, &[("a.txt", "one\n")], "first", None, "refs/heads/main", &sig);
+        repo.set_head("refs/heads/main").unwrap();
+        let c2 = commit_files(&repo, &[("a.txt", "feature\n")], "feature", Some(c1), "refs/heads/feature", &sig);
+        repo.reference("refs/remotes/origin/feature", c2, true, "").unwrap();
+        repo.find_branch("feature", git2::BranchType::Local).unwrap().delete().unwrap();
+        hard_reset_to(&repo, c1);
+
+        std::fs::write(dir.path().join("a.txt"), "dirty\n").unwrap();
+        let err = checkout_branch(path_of(&dir), "origin/feature".into()).unwrap_err();
+        assert!(err.contains("切换会覆盖"), "{}", err);
+        assert!(repo.find_branch("feature", git2::BranchType::Local).is_err(), "切换失败不该留下本地分支");
+
+        hard_reset_to(&repo, c1);
+        checkout_branch(path_of(&dir), "origin/feature".into()).unwrap();
+        let local = repo.find_branch("feature", git2::BranchType::Local).unwrap();
+        let upstream = local.upstream().unwrap().name().unwrap().unwrap().to_string();
+        assert!(upstream.ends_with("origin/feature"), "{}", upstream);
+        assert_eq!(repo.head().unwrap().shorthand().unwrap(), "feature");
+        assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "feature\n");
+    }
+
+    #[test]
+    fn hooks_dir_follows_core_hooks_path_and_worktrees() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("tester", "t@example.com").unwrap();
+        commit_files(&repo, &[("a.txt", "a\n")], "init", None, "refs/heads/main", &sig);
+        repo.set_head("refs/heads/main").unwrap();
+        let hooks = dir.path().join(".git/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join("pre-commit"), "#!/bin/sh\n").unwrap();
+        assert_eq!(get_hooks(path_of(&dir)).unwrap(), vec!["pre-commit".to_string()]);
+
+        let wt_dir = tempfile::tempdir().unwrap();
+        let wt_path = wt_dir.path().join("wt");
+        repo.worktree("wt", &wt_path, None).unwrap();
+        assert!(wt_path.join(".git").is_file(), "linked worktree 的 .git 应该是文件");
+        let wt = wt_path.to_string_lossy().to_string();
+        assert_eq!(get_hooks(wt.clone()).unwrap(), vec!["pre-commit".to_string()], "worktree 里应该看到主仓库的 hooks");
+        assert_eq!(get_hook_content(wt, "pre-commit".into()).unwrap(), "#!/bin/sh\n");
+
+        let custom = dir.path().join("my-hooks");
+        std::fs::create_dir_all(&custom).unwrap();
+        std::fs::write(custom.join("commit-msg"), "#!/bin/sh\n").unwrap();
+        repo.config().unwrap().set_str("core.hooksPath", custom.to_str().unwrap()).unwrap();
+        assert_eq!(get_hooks(path_of(&dir)).unwrap(), vec!["commit-msg".to_string()], "core.hooksPath 应该优先");
+    }
+
+    #[test]
+    fn empty_repo_reads_as_empty_history() {
+        let dir = tempfile::tempdir().unwrap();
+        Repository::init(dir.path()).unwrap();
+
+        let (page, total) = tauri::async_runtime::block_on(get_commits_paginated(path_of(&dir), 0, 50)).unwrap();
+        assert!(page.is_empty());
+        assert_eq!(total, 0);
+        let res = tauri::async_runtime::block_on(git_query(path_of(&dir), "SELECT COUNT(*) FROM commits".into())).unwrap();
+        assert_eq!(res.rows, vec![vec!["0".to_string()]]);
+    }
+
+    #[test]
+    fn conflict_detail_lists_conflicted_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("tester", "t@example.com").unwrap();
+        let c0 = commit_files(&repo, &[("base.txt", "base\n"), ("a.txt", "base\n")], "base", None, "refs/heads/main", &sig);
+        repo.set_head("refs/heads/main").unwrap();
+        let ours = commit_files(&repo, &[("base.txt", "base\n"), ("a.txt", "ours\n")], "ours", Some(c0), "HEAD", &sig);
+        let theirs = commit_files(&repo, &[("base.txt", "base\n"), ("a.txt", "theirs\n")], "theirs", Some(c0), "refs/heads/feature", &sig);
+        hard_reset_to(&repo, ours);
+        let annotated = repo.find_annotated_commit(theirs).unwrap();
+        repo.merge(&[&annotated], None, None).unwrap();
+
+        let detail = get_conflict_detail(path_of(&dir)).unwrap();
+        assert_eq!(detail.len(), 1, "{:?}", detail.iter().map(|d| &d.path).collect::<Vec<_>>());
+        assert_eq!(detail[0].path, "a.txt");
+        assert_eq!(detail[0].ours, "ours");
+        assert_eq!(detail[0].theirs, "theirs");
+        assert_eq!(detail[0].conflict_blocks.len(), 1);
     }
 }

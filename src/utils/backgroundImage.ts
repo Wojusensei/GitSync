@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
 // 按魔数判断格式，后端返回的 base64 不带 MIME
-function sniffMime(b64: string): string {
+export function sniffMime(b64: string): string {
   if (b64.startsWith('/9j/')) return 'image/jpeg';
   if (b64.startsWith('iVBORw0KGgo')) return 'image/png';
   if (b64.startsWith('R0lGOD')) return 'image/gif';
@@ -28,8 +28,8 @@ async function compressImageBase64(b64: string): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.85).split(',')[1] ?? b64;
 }
 
-// 选择并压缩背景图；用户取消或读取失败会抛错，由调用方决定怎么提示
-export async function pickBackgroundImage(): Promise<string> {
-  const raw = await invoke<string>('pick_background_image');
-  return compressImageBase64(raw);
+// 选择并压缩背景图；用户取消返回 null，读取失败会抛错
+export async function pickBackgroundImage(): Promise<string | null> {
+  const raw = await invoke<string | null>('pick_background_image');
+  return raw ? compressImageBase64(raw) : null;
 }

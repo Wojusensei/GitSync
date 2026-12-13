@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { VscSymbolColor, VscLightbulb, VscFileMedia, VscColorMode, VscLayout, VscCheck } from 'react-icons/vsc';
-import { pickBackgroundImage } from '../utils/backgroundImage';
+import { pickBackgroundImage, sniffMime } from '../utils/backgroundImage';
 import ImageCropper from './ImageCropper';
 
 interface UIManagerProps {
@@ -53,14 +53,11 @@ export default function UIManager({
     setBgPreview(null);
     try {
       const b64 = await pickBackgroundImage();
+      if (!b64) return;
       // 先框选，确认后再落盘
       setCropSrc(b64);
     } catch (e: any) {
-      // 用户在文件选择器里点取消不算错误，静默返回
-      const msg = String(e);
-      if (!msg.includes('取消')) {
-        setCustomBgError(msg);
-      }
+      setCustomBgError(String(e));
     }
   };
 
@@ -139,7 +136,7 @@ export default function UIManager({
               >
                 {option.id === 'preset' && (
                   <img
-                    src={`data:image/jpeg;base64,${defaultBgBase64}`}
+                    src={`data:${sniffMime(defaultBgBase64)};base64,${defaultBgBase64}`}
                     alt="官方预设"
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   />
@@ -150,7 +147,7 @@ export default function UIManager({
                 {option.id === 'custom' && (
                   bgBase64 ? (
                     <img
-                      src={`data:image/jpeg;base64,${bgBase64}`}
+                      src={`data:${sniffMime(bgBase64)};base64,${bgBase64}`}
                       alt="自定义"
                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     />
@@ -284,7 +281,7 @@ export default function UIManager({
             }}
           >
             <img
-              src={`data:image/jpeg;base64,${bgPreview || defaultBgBase64}`}
+              src={`data:${sniffMime(bgPreview || bgBase64)};base64,${bgPreview || bgBase64}`}
               alt="背景预览"
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             />
@@ -397,8 +394,15 @@ export default function UIManager({
           src={cropSrc}
           onCancel={() => setCropSrc(null)}
           onConfirm={(b64) => {
+            // 图太大时 localStorage 会抛配额错误，写不进去就别切换背景
+            try {
+              localStorage.setItem('bg_base64', b64);
+            } catch {
+              setCustomBgError('图片太大，无法保存，请换一张更小的图片');
+              setCropSrc(null);
+              return;
+            }
             setBgBase64(b64);
-            localStorage.setItem('bg_base64', b64);
             setBgPreview(b64);
             setBgStyle('custom');
             localStorage.setItem('bgStyle', 'custom');
