@@ -769,7 +769,7 @@ input[type="range"]::-moz-range-thumb:hover {
 .cmd-item{cursor:pointer}
 .cmd-item.cmd-active{background:var(--accent-dim)}
 
-/* 浮动「关闭面板」按钮：任意面板打开时出现在右下角 */
+/* 浮动“关闭面板”按钮：任意面板打开时出现在右下角 */
 .panel-close-fab{position:fixed;right:28px;bottom:28px;z-index:60;background:var(--btn-primary-bg);border:1px solid var(--btn-primary-border);color:var(--on-accent);padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,0.35);backdrop-filter:blur(var(--glass-blur));-webkit-backdrop-filter:blur(var(--glass-blur));transition:all 0.25s}
 .panel-close-fab:hover{background:var(--btn-primary-bg-hover);border-color:var(--btn-primary-border-hover)}
 

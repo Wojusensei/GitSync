@@ -81,7 +81,7 @@ const MAIN_COMMIT_LIMIT: usize = 100;
 const ANALYSIS_COMMIT_LIMIT: usize = 2000;
 const QUERY_COMMIT_LIMIT: usize = 500;
 
-// 本地时区时间，超出 chrono 范围回退「未知时间」
+// 本地时区时间，超出 chrono 范围回退“未知时间”
 fn format_local_time(seconds: i64) -> String {
     chrono::Local
         .timestamp_opt(seconds, 0)
@@ -2831,7 +2831,7 @@ fn git_query_impl(
     }))
     .map_err(|e| format!("无法设置查询权限: {}", e))?;
 
-    // progress 回调可中止「不出结果行但一直在算」的查询
+    // progress 回调可中止“不出结果行但一直在算”的查询
     let deadline = std::time::Instant::now() + timeout;
     conn.progress_handler(100_000, Some(move || std::time::Instant::now() > deadline))
         .map_err(|e| format!("无法设置查询超时: {}", e))?;
@@ -3346,7 +3346,7 @@ mod query_tests {
 
     #[test]
     fn changelog_with_unparseable_time_does_not_panic() {
-        // 时间无法解析时回退「未知时间」；git2 会把时间截断成 32 位，
+        // 时间无法解析时回退“未知时间”；git2 会把时间截断成 32 位，
         // 这里直接写原始 commit 对象绕过创建路径
         let dir = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(dir.path()).unwrap();
@@ -3620,7 +3620,7 @@ mod backend_fix_tests {
 
         let detail = tauri::async_runtime::block_on(get_commit_detail(path.clone(), second.clone())).unwrap();
         let deleted = detail.files.iter().find(|f| f.status == "D").expect("应有删除条目");
-        assert_eq!(deleted.path, "b.txt", "删除文件应显示原路径而非「未知文件」");
+        assert_eq!(deleted.path, "b.txt", "删除文件应显示原路径而非“未知文件”");
 
         let files = get_diff_detail(path, second).unwrap();
         let (fp, d) = files.iter().find(|(p, _)| p == "b.txt").expect("应包含 b.txt");
@@ -3687,7 +3687,7 @@ mod backend_fix_tests {
         let c3 = commit(&repo, "touch b", 1_700_000_200, &[("a.txt", "2\n"), ("b.txt", "2\n")]);
         let path = dir.path().to_str().unwrap().to_string();
 
-        // 与 git log -- a.txt 语义一致：创建该文件的提交也算「改过」
+        // 与 git log -- a.txt 语义一致：创建该文件的提交也算“改过”
         let res = tauri::async_runtime::block_on(filter_commits(path, None, None, None, Some("a.txt".into()), None)).unwrap();
         let hashes: std::collections::HashSet<String> = res.iter().map(|c| c.hash.clone()).collect();
         assert_eq!(hashes, [base, c2].into_iter().collect());
@@ -3821,7 +3821,7 @@ mod backend_fix_tests {
     fn knowledge_report_computes_bus_factor() {
         let dir = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(dir.path()).unwrap();
-        // commit() 辅助每次从零建树，后一笔要把前面的文件一起带上，避免整个仓库被「删掉重加」
+        // commit() 辅助每次从零建树，后一笔要把前面的文件一起带上，避免整个仓库被“删掉重加”
         let ten: String = (1..=10).map(|i| format!("l{}\n", i)).collect();
         let five: String = (1..=5).map(|i| format!("d{}\n", i)).collect();
         let base_files: &[(&str, &str)] = &[("src/a.txt", &ten)];
@@ -4047,7 +4047,7 @@ mod reflog_tests {
             .commit(Some("HEAD"), &sig, &sig, "second", &tree, &[&first_commit])
             .unwrap();
 
-        // 建一个分支再删掉，模拟「丢提交」
+        // 建一个分支再删掉，模拟“丢提交”
         {
             let commit = repo.find_commit(second).unwrap();
             repo.branch("lost", &commit, false).unwrap();
