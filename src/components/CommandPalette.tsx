@@ -67,7 +67,7 @@ export default function CommandPalette({ commands }: { commands: Command[] }) {
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault();
-              setActiveIdx(i => Math.min(i + 1, filtered.length - 1));
+              setActiveIdx(i => Math.max(0, Math.min(i + 1, filtered.length - 1)));
             } else if (e.key === 'ArrowUp') {
               e.preventDefault();
               setActiveIdx(i => Math.max(i - 1, 0));

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { motion } from 'framer-motion';
 
@@ -6,6 +6,8 @@ export default function SideBySideDiff({ repoPath, commitHash }: { repoPath: str
   const [files, setFiles] = useState<[string, any][]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => { setFiles([]); setError(''); }, [commitHash]);
 
   const load = async () => {
     if (!commitHash) {

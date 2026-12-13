@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { motion } from 'framer-motion';
 
@@ -69,6 +69,9 @@ export default function SyntaxHighlight({ repoPath, commitHash }: { repoPath: st
   const [files, setFiles] = useState<[string, DiffDetail][]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // 换了提交就清掉上一个提交的 diff，免得新选中项下面挂着旧内容
+  useEffect(() => { setFiles([]); setError(''); }, [commitHash]);
 
   const loadDiff = async () => {
     if (!commitHash) {
