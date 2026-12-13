@@ -431,6 +431,12 @@ fn checkout_branch(path: String, branch_name: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn get_commit_detail(path: String, commit_hash: String) -> Result<CommitDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || get_commit_detail_blocking(path, commit_hash))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_commit_detail_blocking(path: String, commit_hash: String) -> Result<CommitDetail, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -543,6 +549,12 @@ struct BlameLine {
 
 #[tauri::command]
 async fn get_blame(path: String, file_path: String) -> Result<Vec<BlameLine>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_blame_blocking(path, file_path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_blame_blocking(path: String, file_path: String) -> Result<Vec<BlameLine>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -609,6 +621,12 @@ struct FileTimelineEntry {
 
 #[tauri::command]
 async fn get_file_timeline(path: String, file_path: String) -> Result<Vec<FileTimelineEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_file_timeline_blocking(path, file_path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_file_timeline_blocking(path: String, file_path: String) -> Result<Vec<FileTimelineEntry>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -700,6 +718,12 @@ struct HealthReport {
 
 #[tauri::command]
 async fn get_health_report(path: String) -> Result<HealthReport, String> {
+    tauri::async_runtime::spawn_blocking(move || get_health_report_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_health_report_blocking(path: String) -> Result<HealthReport, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -782,6 +806,12 @@ struct CalendarDay {
 
 #[tauri::command]
 async fn get_commit_calendar(path: String, days: Option<usize>) -> Result<Vec<CalendarDay>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_commit_calendar_blocking(path, days))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_commit_calendar_blocking(path: String, days: Option<usize>) -> Result<Vec<CalendarDay>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -833,6 +863,12 @@ struct DirectoryKnowledge {
 // 逐提交统计各顶层目录的改动行数归属，近 1000 个提交
 #[tauri::command]
 async fn get_knowledge_report(path: String) -> Result<Vec<DirectoryKnowledge>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_knowledge_report_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_knowledge_report_blocking(path: String) -> Result<Vec<DirectoryKnowledge>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -951,6 +987,12 @@ struct Contributor {
 
 #[tauri::command]
 async fn get_contributors(path: String) -> Result<Vec<Contributor>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_contributors_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_contributors_blocking(path: String) -> Result<Vec<Contributor>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -1024,6 +1066,12 @@ struct HotFile {
 
 #[tauri::command]
 async fn get_hot_files(path: String) -> Result<Vec<HotFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_hot_files_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_hot_files_blocking(path: String) -> Result<Vec<HotFile>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -1229,6 +1277,12 @@ fn get_rebase_commits(path: String, count: usize) -> Result<Vec<RebaseCommit>, S
 
 #[tauri::command]
 async fn execute_rebase(path: String, operations: Vec<RebaseOperation>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || execute_rebase_blocking(path, operations))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn execute_rebase_blocking(path: String, operations: Vec<RebaseOperation>) -> Result<String, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -1427,6 +1481,12 @@ struct SearchResult {
 
 #[tauri::command]
 async fn semantic_search(path: String, query: String, all_refs: Option<bool>) -> Result<Vec<SearchResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || semantic_search_blocking(path, query, all_refs))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn semantic_search_blocking(path: String, query: String, all_refs: Option<bool>) -> Result<Vec<SearchResult>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -1522,6 +1582,12 @@ struct DiffResult {
 
 #[tauri::command]
 async fn compare_commits(path: String, commit_a: String, commit_b: String) -> Result<DiffResult, String> {
+    tauri::async_runtime::spawn_blocking(move || compare_commits_blocking(path, commit_a, commit_b))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn compare_commits_blocking(path: String, commit_a: String, commit_b: String) -> Result<DiffResult, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -1678,6 +1744,12 @@ struct GraphCommit {
 
 #[tauri::command]
 async fn get_graph_commits(path: String) -> Result<Vec<GraphCommit>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_graph_commits_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_graph_commits_blocking(path: String) -> Result<Vec<GraphCommit>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded)).map_err(|e| format!("无法打开仓库: {}", e))?;
     let mut revwalk = repo.revwalk().map_err(|e| format!("无法创建 revwalk: {}", e))?;
@@ -1713,6 +1785,12 @@ struct TreeNode {
 
 #[tauri::command]
 async fn get_file_tree(path: String) -> Result<Vec<TreeNode>, String> {
+    tauri::async_runtime::spawn_blocking(move || get_file_tree_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_file_tree_blocking(path: String) -> Result<Vec<TreeNode>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded)).map_err(|e| format!("无法打开仓库: {}", e))?;
     let head = repo.head().map_err(|e| format!("无法获取 HEAD: {}", e))?;
@@ -1744,6 +1822,12 @@ async fn get_file_tree(path: String) -> Result<Vec<TreeNode>, String> {
 
 #[tauri::command]
 async fn filter_commits(path: String, author: Option<String>, date_from: Option<String>, date_to: Option<String>, file_path: Option<String>, all_refs: Option<bool>) -> Result<Vec<Commit>, String> {
+    tauri::async_runtime::spawn_blocking(move || filter_commits_blocking(path, author, date_from, date_to, file_path, all_refs))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn filter_commits_blocking(path: String, author: Option<String>, date_from: Option<String>, date_to: Option<String>, file_path: Option<String>, all_refs: Option<bool>) -> Result<Vec<Commit>, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -2086,6 +2170,12 @@ fn parse_hunk_header(header: &str) -> (usize, usize, usize, usize) {
 
 #[tauri::command]
 async fn get_commits_paginated(path: String, page: usize, page_size: usize) -> Result<(Vec<Commit>, usize), String> {
+    tauri::async_runtime::spawn_blocking(move || get_commits_paginated_blocking(path, page, page_size))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_commits_paginated_blocking(path: String, page: usize, page_size: usize) -> Result<(Vec<Commit>, usize), String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -2330,6 +2420,12 @@ fn resolve_conflict(path: String, file_path: String, resolutions: Vec<String>) -
 
 #[tauri::command]
 async fn export_report_markdown(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || export_report_markdown_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn export_report_markdown_blocking(path: String) -> Result<String, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded)).map_err(|e| format!("无法打开仓库: {}", e))?;
     let health = get_health_report_impl(&repo)?;
@@ -2601,6 +2697,12 @@ const QUERY_VALUE_LIMIT: i32 = 16 * 1024 * 1024;
 
 #[tauri::command]
 async fn git_query(path: String, sql: String) -> Result<QueryResult, String> {
+    tauri::async_runtime::spawn_blocking(move || git_query_blocking(path, sql))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn git_query_blocking(path: String, sql: String) -> Result<QueryResult, String> {
     git_query_impl(&path, &sql, QUERY_TIMEOUT, QUERY_ROW_LIMIT)
 }
 
@@ -2759,6 +2861,12 @@ fn get_file_content(path: String, file_path: String) -> Result<String, String> {
 
 #[tauri::command]
 async fn get_time_machine_snapshot(path: String, timestamp: i64) -> Result<TimeMachineSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || get_time_machine_snapshot_blocking(path, timestamp))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn get_time_machine_snapshot_blocking(path: String, timestamp: i64) -> Result<TimeMachineSnapshot, String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
@@ -4339,6 +4447,12 @@ fn get_submodules(path: String) -> Result<Vec<SubmoduleInfo>, String> {
 
 #[tauri::command]
 async fn update_submodules(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || update_submodules_blocking(path))
+        .await
+        .map_err(|e| format!("后台任务调度失败: {}", e))?
+}
+
+fn update_submodules_blocking(path: String) -> Result<(), String> {
     let expanded = shellexpand::tilde(&path).to_string();
     let repo = Repository::open(Path::new(&expanded))
         .map_err(|e| format!("无法打开仓库: {}", e))?;
