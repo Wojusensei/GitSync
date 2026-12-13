@@ -62,18 +62,26 @@ export function renderHighlightedLine(lineText: string) {
 export function parseAndRenderDiff(diffText: string) {
   if (!diffText) return null;
   const lines = diffText.split('\n');
+  // 进入 hunk 后以 --- / +++ 开头的是内容行，不能当文件头跳过
+  let inHunk = false;
   return (
     <div className="diff-container">
       {lines.map((line, index) => {
         if (index === lines.length - 1 && line === '') return null;
         
+        if (line.startsWith('diff --git')) {
+          inHunk = false;
+          return null;
+        }
+        if (line.startsWith('@@')) inHunk = true;
+        
         // 跳过文件头行 (--- a/ 和 +++ b/)
-        if (line.startsWith('--- ') || line.startsWith('+++ ')) {
+        if (!inHunk && (line.startsWith('--- ') || line.startsWith('+++ '))) {
           return null;
         }
         
         // 跳过其他 git diff 头部行
-        if (line.startsWith('diff --git') || line.startsWith('index ') || line.startsWith('new file') || line.startsWith('deleted file')) {
+        if (!inHunk && (line.startsWith('index ') || line.startsWith('new file') || line.startsWith('deleted file'))) {
           return null;
         }
         

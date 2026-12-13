@@ -8,7 +8,7 @@ import FeedbackOverlay from './components/FeedbackOverlay';
 import { DEFAULT_BG_BASE64 } from './assets/defaultBg';
 import { parseAndRenderDiff } from './utils/diffUtils';
 import { useLatestRequest } from './hooks/useLatestRequest';
-import { pickBackgroundImage } from './utils/backgroundImage';
+import { pickBackgroundImage, sniffMime } from './utils/backgroundImage';
 import WelcomeModal from './components/WelcomeModal';  // 欢迎弹窗，感谢 @GuGuIsNotAPigeon
 
 import SemanticSearch from './components/SemanticSearch';
@@ -606,17 +606,15 @@ function App() {
   const handlePickBackgroundDirect = async (): Promise<boolean> => {
     try {
       const b64 = await pickBackgroundImage();
-      setBgBase64(b64);
+      if (!b64) return false;
+      // 先写存储，配额不够时抛错，界面就不会和保存的设置对不上
       localStorage.setItem('bg_base64', b64);
+      setBgBase64(b64);
       setBgStyle('custom');
       localStorage.setItem('bgStyle', 'custom');
       return true;
     } catch (e: any) {
-      // 用户在文件选择器里点取消不算错误，静默返回
-      const msg = String(e);
-      if (!msg.includes('取消')) {
-        setError(msg);
-      }
+      setError(String(e));
       return false;
     }
   };
@@ -637,7 +635,7 @@ function App() {
           pointerEvents: 'none',
         }} />
       ) : (
-        <img src={`data:image/jpeg;base64,${bgBase64}`} alt="background" style={{
+        <img src={`data:${sniffMime(bgBase64)};base64,${bgBase64}`} alt="background" style={{
           position: 'fixed', top: 0, left: 0, width: '100%', height: '100%',
           objectFit: 'cover', objectPosition: bgStyle === 'preset' ? 'right center' : 'center',
           zIndex: -1, pointerEvents: 'none', opacity: bgOpacity
