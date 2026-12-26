@@ -186,8 +186,7 @@ fn get_branches(path: String) -> Result<Vec<Branch>, String> {
     let mut result = Vec::new();
     for branch in branches {
         let (branch, branch_type) = branch.map_err(|e| format!("分支错误: {}", e))?;
-        let opt_name = branch.name().map_err(|e| format!("分支名错误: {}", e))?;
-        let name = opt_name.unwrap_or("未知").to_string();
+        let name = branch.name().unwrap_or("未知").to_string();
         if name == "HEAD" || name.ends_with("/HEAD") {
             continue;
         }
@@ -201,7 +200,7 @@ fn get_branches(path: String) -> Result<Vec<Branch>, String> {
             if let Ok(up) = branch.upstream() {
                 if let (Some(local_oid), Some(up_oid)) = (branch.get().target(), up.get().target()) {
                     if let Ok((a, b)) = repo.graph_ahead_behind(local_oid, up_oid) {
-                        upstream = up.name().ok().flatten().map(|s| s.to_string());
+                        upstream = up.name().ok().map(|s| s.to_string());
                         ahead = Some(a);
                         behind = Some(b);
                     }
@@ -327,7 +326,7 @@ fn resolve_switch_target(repo: &Repository, branch_name: &str) -> (String, bool)
 
     if let Ok(remotes) = repo.remotes() {
         for remote in remotes.iter() {
-            if let Ok(Some(remote_name)) = remote {
+            if let Ok(remote_name) = remote {
                 if let Some(local_name) = branch_name.strip_prefix(&format!("{}/", remote_name)) {
                     let track = repo.find_branch(local_name, git2::BranchType::Local).is_err();
                     return (local_name.to_string(), track);
@@ -784,8 +783,7 @@ fn get_health_report_impl(repo: &Repository) -> Result<HealthReport, String> {
     if let Ok(branches) = repo.branches(Some(git2::BranchType::Local)) {
         for branch in branches {
             if let Ok((branch, _)) = branch {
-                let name = branch.name().map_err(|e| format!("分支名错误: {}", e))?;
-                let name = name.unwrap_or("未知").to_string();
+                let name = branch.name().unwrap_or("未知").to_string();
                 // 远程跟踪分支天然无 upstream；当前分支和活跃分支不算废弃
                 if Some(&name) != head_name.as_ref()
                     && branch.upstream().is_err()
@@ -1940,7 +1938,7 @@ fn get_tags(path: String) -> Result<Vec<TagInfo>, String> {
     let repo = Repository::open(Path::new(&expanded)).map_err(|e| format!("无法打开仓库: {}", e))?;
     let mut tags = Vec::new();
     for name in repo.tag_names(None).map_err(|e| format!("无法获取标签: {}", e))?.iter() {
-        if let Ok(Some(name)) = name {
+        if let Ok(name) = name {
             if let Ok(obj) = repo.revparse_single(name) {
                 tags.push(TagInfo { name: name.to_string(), commit_hash: obj.id().to_string() });
             }
@@ -1971,7 +1969,7 @@ fn get_remotes(path: String) -> Result<Vec<RemoteInfo>, String> {
     let repo = Repository::open(Path::new(&expanded)).map_err(|e| format!("无法打开仓库: {}", e))?;
     let mut remotes = Vec::new();
     for name in repo.remotes().map_err(|e| format!("无法获取远程: {}", e))?.iter() {
-        if let Ok(Some(name)) = name {
+        if let Ok(name) = name {
             if let Ok(url) = repo.find_remote(name) {
                 remotes.push(RemoteInfo { name: name.to_string(), url: url.url().unwrap_or("").to_string() });
             }
@@ -3723,7 +3721,7 @@ mod backend_fix_tests {
         assert_eq!(repo.head().unwrap().shorthand().unwrap(), "feat", "HEAD 应指向新建本地分支");
         let local = repo.find_branch("feat", git2::BranchType::Local).unwrap();
         assert_eq!(local.get().peel_to_commit().unwrap().id(), Oid::from_str(&feat_tip).unwrap());
-        assert_eq!(local.upstream().unwrap().name().unwrap().unwrap(), "origin/feat");
+        assert_eq!(local.upstream().unwrap().name().unwrap(), "origin/feat");
         assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "feature\n", "工作区应更新到 feat");
     }
 
@@ -4538,7 +4536,7 @@ fn get_worktrees(path: String) -> Result<Vec<WorktreeInfo>, String> {
     let mut result = Vec::new();
     for name in names.iter() {
         let name = match name {
-            Ok(Some(name)) => name,
+            Ok(name) => name,
             _ => continue,
         };
         if let Ok(wt) = repo.find_worktree(name) {
@@ -4714,7 +4712,7 @@ mod audit_fix_tests {
         hard_reset_to(&repo, c1);
         checkout_branch(path_of(&dir), "origin/feature".into()).unwrap();
         let local = repo.find_branch("feature", git2::BranchType::Local).unwrap();
-        let upstream = local.upstream().unwrap().name().unwrap().unwrap().to_string();
+        let upstream = local.upstream().unwrap().name().unwrap().to_string();
         assert!(upstream.ends_with("origin/feature"), "{}", upstream);
         assert_eq!(repo.head().unwrap().shorthand().unwrap(), "feature");
         assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "feature\n");
